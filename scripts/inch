@@ -1,0 +1,16 @@
+#!/bin/bash
+set -e
+: "${UM_BUILD:?set by build.sh}" "${UM_SCRIPTS:?set by build.sh}"
+root=$1; shift
+export root
+exec unshare --mount --pid --fork bash -c '
+set -e
+mount --make-rprivate /
+mkdir -p "$root"/{src,out,scripts}
+mount -t proc proc "$root/proc"; mount --rbind /sys "$root/sys"; mount --rbind /dev "$root/dev"
+mount --bind "$UM_BUILD/src" "$root/src"; mount --bind "$UM_BUILD/out" "$root/out"
+mount --bind "$UM_SCRIPTS" "$root/scripts"; mount -o remount,ro,bind "$root/scripts"
+cp -L /etc/resolv.conf "$root/etc/resolv.conf"
+exec chroot "$root" env -i HOME=/root PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 \
+  DEBIAN_FRONTEND=noninteractive JOBS="${JOBS:-4}" SFX="$SFX" RUST="$RUST" DEBIAN_EXTRA="$DEBIAN_EXTRA" \
+  DEB_BUILD_OPTIONS="nocheck parallel=${JOBS:-4}" bash -c "$1"' _ "$*"
