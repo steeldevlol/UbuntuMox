@@ -1,11 +1,18 @@
 # UbuntuMox
 
-Proxmox VE 9.3.1 running natively on Ubuntu 24.04 LTS.
+Proxmox VE 9.3.1 running natively on Ubuntu.
+
+| Ubuntu | Status |
+| --- | --- |
+| 26.10 | works |
+| 26.04 LTS | works, recommended |
+| 24.04 LTS | works |
+| 22.04 LTS | works with the newer Ubuntu kernel (HWE), see below |
 
 It is not a container and not a nested VM. The Proxmox packages are installed on the Ubuntu host itself, next to whatever is already there. You get the normal web interface, virtual machines and LXC containers, and the host stays Ubuntu:
 
 * `/etc/os-release`, the login screen, the MOTD and neofetch are not changed
-* the Ubuntu kernel, GRUB, netplan and your SSH configuration are not changed
+* the kernel, GRUB, netplan and your SSH configuration are not changed
 * no Ubuntu package is removed
 * the web interface runs on port 27841 instead of 8006, or on any port you pick
 
@@ -13,12 +20,21 @@ UbuntuMox is an unofficial project. It is not affiliated with, endorsed by or su
 
 ## Requirements
 
-* Ubuntu 24.04 on amd64, real hardware or a VM with nested virtualization
+* Ubuntu 22.04, 24.04, 26.04 or 26.10 on amd64, real hardware or a VM with nested virtualization
 * root access
 * 40 GB of free disk space for the build
 * a CPU with virtualization enabled in the BIOS
 
 Try it on a machine you can reinstall first.
+
+## Ubuntu 22.04 only
+
+The original 5.15 kernel of 22.04 has a problem with current QEMU versions that makes VM backups hang. The installer refuses to run on it. Switch to the newer kernel that Ubuntu offers for 22.04 first:
+
+```
+sudo apt install linux-generic-hwe-22.04
+sudo reboot
+```
 
 ## Install
 
@@ -29,7 +45,7 @@ sudo ./build.sh
 sudo ./install.sh
 ```
 
-The build takes about 3 minutes on a 128 thread EPYC with a fast connection. Expect much longer on a small machine, most of it is QEMU and Rust.
+Both scripts detect the Ubuntu release. On a 128 thread EPYC with a fast connection the build takes 3 to 5 minutes. Expect much longer on a small machine, except on 26.04, where it is mostly downloading.
 
 The installer finds your network interface and address, shows what it is going to do and asks before it changes anything.
 
@@ -51,9 +67,10 @@ The browser warns about the certificate because it is self signed.
 
 | Option | Meaning |
 | --- | --- |
+| `--release VERSION` | build for another Ubuntu release, for example 26.04 |
 | `--port N` | port of the web interface, default 27841 |
 | `--jobs N` | number of parallel compile jobs, default is all CPU threads |
-| `--clean` | delete an earlier build and start over |
+| `--clean` | delete an earlier build for that release and start over |
 
 ### Install options
 
@@ -77,14 +94,16 @@ Guests use the bridge `vmbr0`, a private network behind NAT. There is no DHCP se
 
 ## How it works
 
-Proxmox builds its packages for Debian 13. Most of them run on Ubuntu 24.04 as they are. The rest is handled by `build.sh`:
+Proxmox builds its packages for Debian 13. How much has to be done to run them depends on the Ubuntu release, and `releases/` has one small settings file for each.
 
-* `pve-cluster`, `librados2-perl`, `vncterm`, `pve-qemu-kvm` and the Rust library behind `libpve-rs-perl` are compiled from the Proxmox sources against Ubuntu's libraries and Perl 5.38
-* `pve-manager`, `pve-firewall`, `lxc-pve`, `pve-container` and `libpve-cluster-api-perl` get small patches, all of them in `scripts/repack.py` and `scripts/patch_apt.py`
-* `libfuse3-4` comes from Debian 13 and is installed beside Ubuntu's own version
-* everything else is the original package from Proxmox
+* **26.04** runs the original Proxmox programs. Nothing is compiled.
+* **26.10** has a newer Perl, so the parts of Proxmox that are loaded into Perl are compiled for it.
+* **24.04** has older libraries, so those parts plus QEMU, `pve-cluster` and `vncterm` are compiled for it.
+* **22.04** is too old for the Proxmox programs. They get their own copy of the Debian libraries in `/usr/lib/x86_64-linux-gnu/ubuntumox`, which nothing else on the system uses. The parts loaded into Perl are compiled, and the Proxmox Perl code is adjusted for Perl 5.34.
 
-All versions and source commits are pinned in `versions.sh`. The build runs in a clean Ubuntu chroot, and it fails if a patch no longer fits or if installing the result would remove a package.
+On every release a few packages get small patches for the port, the package sources page and to leave Ubuntu's files alone. They are in `scripts/repack.py` and `scripts/patch_apt.py`. The changes for 22.04 are in `scripts/compat.py` and `scripts/perl536.sh`. Everything else is the original package from Proxmox, plus one or two libraries from Debian 13.
+
+All Proxmox versions and source commits are pinned in `versions.sh`. The build runs in a clean Ubuntu chroot, and it fails if a patch no longer fits or if installing the result would remove a package.
 
 The Proxmox repository is never added to your system. Packages are installed from a local repository in `/opt/ubuntumox/repo`.
 
@@ -103,8 +122,10 @@ Copies of the files it changes are kept in `/opt/ubuntumox/backup-DATE`. There i
 
 * Clusters, Ceph and ZFS storage have not been tested
 * `pveceph install` and adding repositories in the web interface are blocked, because they would add Debian packages to Ubuntu
-* Container checkpoints do not work, Ubuntu 24.04 has no `criu` package
-* Do not run `do-release-upgrade` on a server that uses this
+* Container checkpoints do not work on 24.04, it has no `criu` package
+* On 22.04 the private Debian libraries only get security fixes when you build again
+* On 22.04 the containers are not restricted from using user namespaces and POSIX message queues through AppArmor, its AppArmor version has no rules for them
+* Do not run `do-release-upgrade` on a server that uses this, moving an installation to another Ubuntu release is not supported
 * Security updates for Proxmox do not arrive by themselves, see below
 
 ## Updating
@@ -112,7 +133,7 @@ Copies of the files it changes are kept in `/opt/ubuntumox/backup-DATE`. There i
 Ubuntu packages keep updating through apt as usual. For a new Proxmox version, change the versions and commits in `versions.sh`, raise `REV`, build with the same port and run the tests. Then:
 
 ```
-sudo cp dist/repo/* /opt/ubuntumox/repo/
+sudo cp dist/$(lsb_release -rs)/repo/* /opt/ubuntumox/repo/
 sudo apt update
 sudo apt upgrade
 ```
@@ -120,11 +141,11 @@ sudo apt upgrade
 ## Tests
 
 ```
-sudo ./build.sh
-sudo ./test/run.sh
+sudo ./build.sh --release 26.04
+sudo ./test/run.sh 26.04
 ```
 
-This starts a throwaway Ubuntu VM, installs UbuntuMox in it and checks VMs, UEFI and TPM, containers, networking, snapshots, backup and restore, the web interface, consoles, a reboot and the Proxmox firewall. It also compares the Ubuntu system files before and after. It needs `/dev/kvm` and does not install anything on the host.
+Without a version both use the release you are running. The test starts a throwaway Ubuntu VM, installs UbuntuMox in it and checks VMs, UEFI and TPM, containers, networking, snapshots, backup and restore, the web interface, consoles, a reboot and the Proxmox firewall. It also compares the Ubuntu system files before and after. It needs `/dev/kvm` and does not install anything on the host.
 
 ## License
 

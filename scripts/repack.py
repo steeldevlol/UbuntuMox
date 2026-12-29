@@ -12,6 +12,8 @@ sys.dont_write_bytecode = True
 import patch_apt
 
 ORIG, OUT, WORK, PORT, SFX = sys.argv[1:6]
+COMPILE = os.environ['COMPILE'].split()
+DROP_DEPENDS = os.environ['DROP_DEPENDS'].split()
 PVE = '/usr/share/perl5/PVE'
 CLUSTER_ONLY = " if -e '/etc/pve/corosync.conf';"
 
@@ -55,14 +57,25 @@ def md5sums(d):
     write(d + '/DEBIAN/md5sums', ''.join(lines))
 
 
+def drop_depends(control, names):
+    lines = []
+    for line in read(control).split('\n'):
+        if line.startswith('Depends: '):
+            deps = [dep for dep in line[9:].split(', ') if dep.split()[0] not in names]
+            line = 'Depends: ' + ', '.join(deps)
+        lines.append(line)
+    write(control, '\n'.join(lines))
+
+
 def pack(deb, patch, bump=True):
     name = os.path.basename(deb).split('_')[0]
     d = f'{WORK}/{name}'
     shutil.rmtree(d, ignore_errors=True)
     subprocess.check_call(['dpkg-deb', '-R', deb, d])
     patch(d)
+    control = d + '/DEBIAN/control'
+    drop_depends(control, DROP_DEPENDS)
     if bump:
-        control = d + '/DEBIAN/control'
         write(control, re.sub(r'(?m)^Version: (.*)$', lambda m: f'Version: {m[1]}{SFX}', read(control)))
     md5sums(d)
     subprocess.check_call(['dpkg-deb', '-Zzstd', '-b', d, OUT if bump else deb], stdout=subprocess.DEVNULL)
@@ -88,7 +101,7 @@ def pve_firewall(d):
 
 
 def lxc_pve(d):
-    sub(d + '/DEBIAN/control', 'criu (>= 1.5.2-1), ', '')
+    pass
 
 
 def pve_container(d):
@@ -99,10 +112,9 @@ def pve_rs(d):
     shutil.rmtree(d + '/usr/lib')
     shutil.rmtree(d + '/usr/share/perl5')
     subprocess.check_call(['cp', '-a', OUT + '/.rsroot/usr/.', d + '/usr/'])
+    depends = 'Depends: libproxmox-rs-perl (>= 0.3.5), ' + read(OUT + '/.rsdeps').strip()
     control = d + '/DEBIAN/control'
-    sub(control, 'perl (>= 5.40.1-6+deb13u1), perlapi-5.40.1, libapt-pkg7.0 (>= 1.9~)',
-        'perl (>= 5.38.2), perlapi-5.38.2, libapt-pkg6.0t64')
-    sub(control, 'libgmp10 (>= 2:6.3.0+dfsg)', 'libgmp10')
+    write(control, re.sub(r'(?m)^Depends: .*$', lambda m: depends, read(control)))
 
 
 def cluster_api(d):
@@ -129,8 +141,14 @@ def vncterm(d):
 
 pack(one(ORIG, 'pve-manager'), pve_manager)
 pack(one(ORIG, 'pve-firewall'), pve_firewall)
-pack(one(ORIG, 'lxc-pve'), lxc_pve)
 pack(one(ORIG, 'pve-container'), pve_container)
-pack(one(ORIG, 'libpve-rs-perl'), pve_rs)
-pack(one(OUT, 'libpve-cluster-api-perl'), cluster_api, bump=False)
-pack(one(OUT, 'vncterm'), vncterm, bump=False)
+if DROP_DEPENDS:
+    pack(one(ORIG, 'lxc-pve'), lxc_pve)
+if 'rust' in COMPILE:
+    pack(one(ORIG, 'libpve-rs-perl'), pve_rs)
+if 'cluster' in COMPILE:
+    pack(one(OUT, 'libpve-cluster-api-perl'), cluster_api, bump=False)
+else:
+    pack(one(ORIG, 'libpve-cluster-api-perl'), cluster_api)
+if 'vncterm' in COMPILE:
+    pack(one(OUT, 'vncterm'), vncterm, bump=False)

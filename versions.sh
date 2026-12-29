@@ -1,5 +1,5 @@
 PVE_VERSION=9.3.1
-REV=2
+REV=3
 KEYRING_URL=https://enterprise.proxmox.com/debian/proxmox-archive-keyring-trixie.gpg
 KEYRING_SHA256=136673be77aba35dcce385b28737689ad64fd785a797e57897589aed08db6e45
 RUST=1.97
@@ -12,7 +12,23 @@ proxmox-perl-rs ce97168
 pve-qemu ce51aa7
 "
 
-REPACK="pve-manager=9.3.1 pve-firewall=6.0.9 lxc-pve=7.0.0-3 pve-container=6.1.30 libpve-rs-perl=0.16.9"
+PATCHED="
+libpve-cluster-api-perl=9.1.18
+libpve-rs-perl=0.16.9
+lxc-pve=7.0.0-3
+pve-container=6.1.30
+pve-firewall=6.0.9
+pve-manager=9.3.1
+"
+
+COMPILED="
+libpve-cluster-perl=9.1.18
+libpve-notify-perl=9.1.18
+librados2-perl=1.5.1
+pve-cluster=9.1.18
+pve-qemu-kvm=11.1.3-7
+vncterm=1.9.3
+"
 
 UNMODIFIED="
 fonts-font-logos=1.0.1-3
@@ -58,5 +74,3 @@ swtpm-libs=0.10.2+pve3
 swtpm-tools=0.10.2+pve3
 swtpm=0.10.2+pve3
 "
-
-DEBIAN_EXTRA="libfuse3-4"

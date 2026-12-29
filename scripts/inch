@@ -12,5 +12,6 @@ mount --bind "$UM_BUILD/src" "$root/src"; mount --bind "$UM_BUILD/out" "$root/ou
 mount --bind "$UM_SCRIPTS" "$root/scripts"; mount -o remount,ro,bind "$root/scripts"
 cp -L /etc/resolv.conf "$root/etc/resolv.conf"
 exec chroot "$root" env -i HOME=/root PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 \
-  DEBIAN_FRONTEND=noninteractive JOBS="${JOBS:-4}" SFX="$SFX" RUST="$RUST" DEBIAN_EXTRA="$DEBIAN_EXTRA" \
+  DEBIAN_FRONTEND=noninteractive JOBS="${JOBS:-4}" SFX="$SFX" RUST="$RUST" RUST_URL="$RUST_URL" RUST_SHA256="$RUST_SHA256" PRIVATE_LIBS="$PRIVATE_LIBS" PVE_VERSION="$PVE_VERSION" \
+  DEBIAN_KEYRING_URL="$DEBIAN_KEYRING_URL" DEBIAN_KEYRING_SHA256="$DEBIAN_KEYRING_SHA256" \
   DEB_BUILD_OPTIONS="nocheck parallel=${JOBS:-4}" bash -c "$1"' _ "$*"

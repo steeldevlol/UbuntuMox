@@ -3,17 +3,22 @@ set -uo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 ROOT=$PWD
 . ./versions.sh
+RELEASE=${1:-$(. /etc/os-release; echo "$VERSION_ID")}
+[ -f "releases/$RELEASE.sh" ] || { echo "usage: sudo ./test/run.sh [VERSION]"; exit 1; }
+. "releases/$RELEASE.sh"
+B=build/$RELEASE
+DIST=dist/$RELEASE
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
-[ -d build/root/qemu ] && [ -f dist/port ] || { echo "run ./build.sh first"; exit 1; }
+[ -d "$B/root/check" ] && [ -f "$DIST/port" ] || { echo "run ./build.sh first"; exit 1; }
 [ -e /dev/kvm ] || { echo "needs /dev/kvm"; exit 1; }
-PORT=$(cat dist/port)
-SSH_PORT=${SSH_PORT:-22022}
-UI_PORT=${UI_PORT:-22706}
+PORT=$(cat "$DIST/port")
+SSH_PORT=${SSH_PORT:-2${RELEASE/./}}
+UI_PORT=${UI_PORT:-3${RELEASE/./}}
 PASSWORD=$(head -c 12 /dev/urandom | base64 | tr -d '+/=')
-VM=$ROOT/build/root/qemu/vm
-IMAGE=noble-server-cloudimg-amd64.img
-URL=https://cloud-images.ubuntu.com/noble/current
-export UM_BUILD=$ROOT/build UM_SCRIPTS=$ROOT/scripts SFX="+noble$REV" RUST DEBIAN_EXTRA
+VM=$ROOT/$B/root/check/vm
+IMAGE=$CODENAME-server-cloudimg-amd64.img
+URL=https://cloud-images.ubuntu.com/$CODENAME/current
+export UM_BUILD=$ROOT/$B UM_SCRIPTS=$ROOT/scripts SFX="+$CODENAME$REV" RUST RUST_URL=${RUST_URL:-} RUST_SHA256=${RUST_SHA256:-} PRIVATE_LIBS PVE_VERSION DEBIAN_KEYRING_URL=${DEBIAN_KEYRING_URL:-} DEBIAN_KEYRING_SHA256=${DEBIAN_KEYRING_SHA256:-}
 FAILED=0
 PID=
 
@@ -47,6 +52,17 @@ vm_up() {
   T=6 vm_ssh true
 }
 
+rebooted() {
+  local id
+  id=$(T=6 vm_ssh cat /proc/sys/kernel/random/boot_id) && [ -n "$id" ] && [ "$id" != "$BOOT_ID" ]
+}
+
+reboot_vm() {
+  BOOT_ID=$(vm_ssh cat /proc/sys/kernel/random/boot_id)
+  T=10 vm_ssh systemctl reboot
+  wait_for 120 rebooted || { echo "FAIL  the VM did not come back"; exit 1; }
+}
+
 ui_up() {
   curl -skf --max-time 3 -o /dev/null "https://127.0.0.1:$UI_PORT/"
 }
@@ -54,9 +70,9 @@ ui_up() {
 stop_vm() {
   [ -z "$PID" ] || pkill -TERM -P "$PID" 2>/dev/null
 }
-trap stop_vm EXIT
+[ "${KEEP:-0}" = 1 ] || trap stop_vm EXIT
 
-echo "Preparing the test VM"
+echo "Preparing an Ubuntu $RELEASE test VM"
 mkdir -p "$VM"
 (cd "$VM" && curl -fsS -O "$URL/$IMAGE" -O "$URL/SHA256SUMS" && grep " \*$IMAGE\$" SHA256SUMS | sha256sum -c --quiet) || exit 1
 rm -f "$VM"/key* "$VM/disk.qcow2"
@@ -67,27 +83,33 @@ disable_root: false
 users: [default, {name: root, ssh_authorized_keys: ["$(cat "$VM/key.pub")"]}]
 E
 printf 'instance-id: ubuntumox-test\nlocal-hostname: moxtest\n' > "$VM/meta-data"
-scripts/inch build/root/qemu "set -e
-apt-get install -y -qq --no-install-recommends genisoimage /out/pve-qemu-kvm_*.deb
+scripts/inch "$B/root/check" "set -e
+apt-get install -y -qq --no-install-recommends adduser genisoimage passwd pve-qemu-kvm
 cd /vm
 genisoimage -quiet -o seed.iso -V cidata -J -r user-data meta-data
-qemu-img create -q -f qcow2 -F qcow2 -b $IMAGE disk.qcow2 60G" >build/log/test-vm.log 2>&1 </dev/null || { tail build/log/test-vm.log; exit 1; }
-scripts/inch build/root/qemu "cd /vm && exec qemu-system-x86_64 -name ubuntumox-test -machine q35,accel=kvm -cpu host -smp 8 -m 12G \
+qemu-img create -q -f qcow2 -F qcow2 -b $IMAGE disk.qcow2 60G" >$B/log/test-vm.log 2>&1 </dev/null || { tail $B/log/test-vm.log; exit 1; }
+scripts/inch "$B/root/check" "cd /vm && exec qemu-system-x86_64 -name ubuntumox-test-$RELEASE -machine q35,accel=kvm -cpu host -smp 8 -m 12G \
 -display none -serial file:serial.log -drive file=disk.qcow2,if=virtio,cache=unsafe \
 -drive file=seed.iso,if=virtio,format=raw,readonly=on -device virtio-net-pci,netdev=n0 \
--netdev user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22,hostfwd=tcp:127.0.0.1:$UI_PORT-:$PORT" >build/log/test-qemu.log 2>&1 </dev/null &
+-netdev user,id=n0,hostfwd=tcp:127.0.0.1:$SSH_PORT-:22,hostfwd=tcp:127.0.0.1:$UI_PORT-:$PORT" >$B/log/test-qemu.log 2>&1 </dev/null &
 PID=$!
-wait_for 60 vm_up || { echo "the VM did not start"; tail build/log/test-qemu.log; exit 1; }
+wait_for 60 vm_up || { echo "the VM did not start"; tail $B/log/test-qemu.log; exit 1; }
+
+if [ -n "${NEW_KERNEL:-}" ]; then
+  echo "Installing $NEW_KERNEL"
+  T=400 vm_ssh "cloud-init status --wait; apt-get update -qq; DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -y -qq $NEW_KERNEL" >$B/log/test-kernel.log 2>&1 || { tail $B/log/test-kernel.log; exit 1; }
+  reboot_vm
+fi
 
 echo "Installing"
-vm_ssh bash -s < test/snapshot.sh > build/log/before.txt
-tar -cf - install.sh dist | vm_ssh 'mkdir -p /root/ubuntumox && tar -C /root/ubuntumox -xf -'
-T=600 vm_ssh '/root/ubuntumox/install.sh --yes --public' >build/log/test-install.log 2>&1 || { tail -30 build/log/test-install.log; echo "FAIL  install"; exit 1; }
+vm_ssh bash -s < test/snapshot.sh > $B/log/before.txt
+tar -cf - install.sh releases "$DIST" | vm_ssh 'mkdir -p /root/ubuntumox && tar -C /root/ubuntumox -xf -'
+T=600 vm_ssh '/root/ubuntumox/install.sh --yes --public' >$B/log/test-install.log 2>&1 || { tail -30 $B/log/test-install.log; echo "FAIL  install"; exit 1; }
 echo "root:$PASSWORD" | vm_ssh chpasswd
 vm_ssh 'cat > /root/cloud.img' < "$VM/$IMAGE"
 
 same_identity() {
-  vm_ssh bash -s < test/snapshot.sh | diff build/log/before.txt -
+  vm_ssh bash -s < test/snapshot.sh | diff $B/log/before.txt -
 }
 
 guests() {
@@ -125,6 +147,10 @@ backup_restore() {
   T=300 vm_ssh 'set -e; qm snapshot 100 s1 --vmstate 1; vzdump 100 --mode snapshot --compress zstd --storage local; qmrestore $(ls /var/lib/vz/dump/vzdump-qemu-100-*.zst) 102 --storage local; qm destroy 102'
 }
 
+many_backups() {
+  T=400 vm_ssh 'for i in $(seq 10); do rm -rf /var/lib/vz/dump/*; timeout 60 vzdump 100 --mode snapshot --compress zstd --storage local || { echo "backup $i failed"; exit 1; }; done'
+}
+
 healthy() {
   vm_ssh 'systemctl --failed --no-legend; test "$(systemctl is-system-running)" = running && ! journalctl -b | grep "ordering cycle"'
 }
@@ -138,11 +164,6 @@ for type in qmshutdown vzshutdown; do
   test "$status" = OK
 done
 E
-}
-
-rebooted() {
-  local id
-  id=$(T=6 vm_ssh cat /proc/sys/kernel/random/boot_id) && [ -n "$id" ] && [ "$id" != "$BOOT_ID" ]
 }
 
 firewall_on() {
@@ -160,12 +181,11 @@ check "create and start VMs and a container" guests
 check "guests run and have network" guests_run
 check "internal ports are closed" ports_closed
 check "snapshot, backup and restore" backup_restore
+check "ten backups in a row" many_backups
 check "web UI, login and consoles" python3 test/ui.py "127.0.0.1:$UI_PORT" "$PASSWORD" guests
 
 echo "Rebooting"
-BOOT_ID=$(vm_ssh cat /proc/sys/kernel/random/boot_id)
-T=10 vm_ssh systemctl reboot
-wait_for 120 rebooted || { echo "FAIL  the VM did not come back"; exit 1; }
+reboot_vm
 wait_for 40 ui_up
 sleep 15
 check "no failed services after reboot" healthy
@@ -176,5 +196,5 @@ check "web UI works with the firewall on" python3 test/ui.py "127.0.0.1:$UI_PORT
 check "SSH works with the firewall on" vm_up
 check "Ubuntu files still unchanged" same_identity
 
-[ $FAILED = 0 ] && echo "All tests passed" || echo "Some tests failed"
+[ $FAILED = 0 ] && echo "All tests passed on Ubuntu $RELEASE" || echo "Some tests failed on Ubuntu $RELEASE"
 exit $FAILED

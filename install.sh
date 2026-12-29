@@ -40,13 +40,23 @@ while [ $# -gt 0 ]; do
 done
 
 [ "$(id -u)" = 0 ] || die "run as root"
-[ "$(. /etc/os-release; echo "$ID$VERSION_ID")" = ubuntu24.04 ] || die "needs Ubuntu 24.04"
+[ "$(. /etc/os-release; echo "$ID")" = ubuntu ] || die "needs Ubuntu"
+RELEASE=$(. /etc/os-release; echo "$VERSION_ID")
+[ -f "releases/$RELEASE.sh" ] || die "Ubuntu $RELEASE is not supported"
+DIST=dist/$RELEASE
+. "releases/$RELEASE.sh"
+if [ -n "${MIN_KERNEL:-}" ] && dpkg --compare-versions "$(uname -r)" lt "$MIN_KERNEL"; then
+  echo "Kernel $(uname -r) is too old, VM backups can hang on it. Install the newer Ubuntu kernel first:"
+  echo "  sudo apt install $NEW_KERNEL"
+  echo "  sudo reboot"
+  exit 1
+fi
 [ "$(dpkg --print-architecture)" = amd64 ] || die "needs amd64"
-[ -f dist/repo/Packages ] && [ -f dist/port ] || die "no packages found, run ./build.sh first"
+[ -f "$DIST/repo/Packages" ] && [ -f "$DIST/port" ] || die "no packages found, run ./build.sh first"
 ! dpkg-query -W -f '${Status}' pve-manager 2>/dev/null | grep -q 'ok installed' || die "Proxmox VE is already installed here"
 ! systemd-detect-virt -cq || die "this looks like a container, UbuntuMox needs a real machine or a VM"
-PORT=$(cat dist/port)
-VERSION=$(cat dist/version)
+PORT=$(cat "$DIST/port")
+VERSION=$(cat "$DIST/version")
 
 WAN=${WAN:-$(ip -4 route show default | awk '{for (i = 1; i < NF; i++) if ($i == "dev") {print $(i + 1); exit}}')}
 [ -n "$WAN" ] && ip link show "$WAN" >/dev/null 2>&1 || die "no internet interface found, use --wan"
@@ -77,7 +87,7 @@ for f in /etc/hosts /etc/ssh/sshd_config /etc/issue /etc/network/interfaces /etc
 done
 dpkg --get-selections > "$BACKUP/packages.txt"
 
-cp dist/repo/* "$DEST/repo/"
+cp "$DIST"/repo/* "$DEST/repo/"
 chown -R root:root "$DEST"
 chmod -R go-w "$DEST"
 echo "deb [trusted=yes] file:$DEST/repo ./" > /etc/apt/sources.list.d/ubuntumox.list
@@ -182,7 +192,12 @@ fi
 
 postconf -e inet_interfaces=loopback-only
 systemctl restart postfix
-ip link show vmbr0 >/dev/null 2>&1 || ifup vmbr0
+systemctl start networking
+for _ in $(seq 10); do
+  ip -4 addr show vmbr0 2>/dev/null | grep -qF "inet $NET.1/" && break
+  ifup vmbr0 || sleep 2
+done
+ip -4 addr show vmbr0 | grep -qF "inet $NET.1/" || die "could not create vmbr0"
 systemctl start lxcfs
 if [ ! -e /etc/pve/corosync.conf ] && [ -e /etc/corosync/corosync.conf ]; then
   systemctl stop corosync

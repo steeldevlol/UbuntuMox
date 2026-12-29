@@ -1,0 +1,11 @@
+CODENAME=jammy
+COMPILE="rados rust cluster"
+DEBIAN_EXTRA="libjs-bootstrap5 node-popper2"
+DROP_DEPENDS=""
+PRIVATE_LIBS="libproxmox-backup-qemu0 libtpms0 lxc-pve proxmox-backup-client proxmox-backup-file-restore proxmox-mail-forward proxmox-mini-journalreader proxmox-termproxy proxmox-websocket-tunnel pve-firewall pve-notify-worker pve-qemu-kvm qemu-server spiceterm swtpm swtpm-libs swtpm-tools vncterm"
+RUST_URL=https://static.rust-lang.org/dist/rust-1.97.1-x86_64-unknown-linux-gnu.tar.xz
+RUST_SHA256=88f28fa9af20594179f85d6df67078dfd6fa93e2f6da5e1e9b0ac4997988ca4f
+DEBIAN_KEYRING_URL=http://archive.ubuntu.com/ubuntu/pool/universe/d/debian-archive-keyring/debian-archive-keyring_2023.4ubuntu1_all.deb
+DEBIAN_KEYRING_SHA256=569ff79d0f53744f46ef22cc5f88b88180f95a21fd03c065d416b8de4d58efa0
+MIN_KERNEL=6.8
+NEW_KERNEL=linux-generic-hwe-22.04

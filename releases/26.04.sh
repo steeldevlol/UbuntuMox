@@ -1,0 +1,5 @@
+CODENAME=resolute
+COMPILE=""
+DEBIAN_EXTRA="libjpeg62-turbo"
+DROP_DEPENDS=""
+PRIVATE_LIBS=""
